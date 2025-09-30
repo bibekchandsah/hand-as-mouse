@@ -5,3 +5,27 @@ git commit -m "first commit"
 git branch -M main
 git remote add origin https://github.com/bibekchandsah/hand-as-mouse.git
 git push -u origin main
+
+
+
+
+
+use eye for mouse cursor
+blink single eye or pinch thumb or index finger for single click
+Double Pinch or double blink → Double click
+add cursor speed adjustment
+30 fps
+enlarge thumb and index for volume increase & decrease (vertically)
+enlarge thumb and index for brightness increase & decrease (horizontally)
+palm tilt upside for scrolling up and tilt down for scrolling down
+ignore guesture if touched with any body part
+👆 ‘L’ Shape (index + thumb) → Lock screen
+OK Sign 👌 → Open browser (https://bibekchandsah.github.io/Homepage/)
+Index Finger + Middle Finger Pinch → Drag & Drop
+Victory ✌️ = take screenshot
+Pinch + Move Up/Down → Zoom In / Out
+show notification of each event with countdown 
+show notification in center of screen
+👉 for forward
+👈 for backward
+adjust manually dpi

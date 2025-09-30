@@ -48,6 +48,7 @@ class FingerMouseTracker(QObject):
         self.prev_scroll_y = None
         self.scroll_cooldown = 0
         self.scroll_cooldown_time = 5  # frames
+        self.scrolling = False
         # Click detection
         self.click_cooldown = 0
         self.click_cooldown_time = 15  # frames
@@ -74,7 +75,7 @@ class FingerMouseTracker(QObject):
             self.cap.release()
     
     def process_frame(self):
-        """Process camera frame and detect hand landmarks, including scroll gesture"""
+        """Process camera frame and detect hand landmarks, including scroll gesture with all fingers except thumb"""
         if not self.cap or not self.running:
             return None
         ret, frame = self.cap.read()
@@ -87,29 +88,61 @@ class FingerMouseTracker(QObject):
         rgb_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
         # Process with MediaPipe
         results = self.hands.process(rgb_frame)
+        self.scrolling = False
         if results.multi_hand_landmarks and self.tracking_enabled:
             for hand_landmarks in results.multi_hand_landmarks:
                 # Draw hand landmarks
                 self.mp_draw.draw_landmarks(frame, hand_landmarks, self.mp_hands.HAND_CONNECTIONS)
                 # Get finger landmarks
-                index_tip = hand_landmarks.landmark[8]  # Index finger tip
-                middle_tip = hand_landmarks.landmark[12] # Middle finger tip
-                thumb_tip = hand_landmarks.landmark[4]  # Thumb tip
+                index_tip = hand_landmarks.landmark[8]   # Index finger tip
+                middle_tip = hand_landmarks.landmark[12]  # Middle finger tip
+                ring_tip = hand_landmarks.landmark[16]    # Ring finger tip
+                pinky_tip = hand_landmarks.landmark[20]   # Pinky finger tip
+                thumb_tip = hand_landmarks.landmark[4]    # Thumb tip
                 # Convert normalized coordinates to pixel coordinates
                 finger_x = int(index_tip.x * w)
                 finger_y = int(index_tip.y * h)
                 thumb_x = int(thumb_tip.x * w)
                 thumb_y = int(thumb_tip.y * h)
-                middle_x = int(middle_tip.x * w)
-                middle_y = int(middle_tip.y * h)
                 # Draw finger tips
                 cv2.circle(frame, (finger_x, finger_y), 8, (0, 255, 0), -1)  # Index finger - green
                 cv2.circle(frame, (thumb_x, thumb_y), 8, (255, 0, 0), -1)    # Thumb - blue
-                cv2.circle(frame, (middle_x, middle_y), 8, (0, 255, 255), -1) # Middle finger - yellow
-                # Calculate distance between thumb and index finger
+                cv2.circle(frame, (int(middle_tip.x * w), int(middle_tip.y * h)), 8, (0, 255, 255), -1) # Middle - yellow
+                cv2.circle(frame, (int(ring_tip.x * w), int(ring_tip.y * h)), 8, (255, 0, 255), -1)     # Ring - magenta
+                cv2.circle(frame, (int(pinky_tip.x * w), int(pinky_tip.y * h)), 8, (255, 255, 0), -1)   # Pinky - cyan
+                # Calculate distance between thumb and index finger (for click)
                 touch_distance = np.sqrt((index_tip.x - thumb_tip.x)**2 + 
                                        (index_tip.y - thumb_tip.y)**2 + 
                                        (index_tip.z - thumb_tip.z)**2)
+                # --- Scroll Gesture: All four fingers (except thumb) vertical swipe ---
+                # Check if all four fingers are extended (y of tip < y of pip for each)
+                index_pip = hand_landmarks.landmark[6]
+                middle_pip = hand_landmarks.landmark[10]
+                ring_pip = hand_landmarks.landmark[14]
+                pinky_pip = hand_landmarks.landmark[18]
+                fingers_extended = (
+                    index_tip.y < index_pip.y and
+                    middle_tip.y < middle_pip.y and
+                    ring_tip.y < ring_pip.y and
+                    pinky_tip.y < pinky_pip.y
+                )
+                # Calculate average y position of all four fingertips
+                avg_y = (index_tip.y + middle_tip.y + ring_tip.y + pinky_tip.y) / 4
+                if fingers_extended:
+                    self.scrolling = True
+                    if self.prev_scroll_y is not None and self.scroll_cooldown <= 0:
+                        delta = self.prev_scroll_y - avg_y
+                        if abs(delta) > 0.025:  # Threshold for movement
+                            if delta > 0:
+                                pyautogui.scroll(60)  # Scroll up
+                                cv2.putText(frame, "SCROLL UP", (10, 120), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0,255,255), 2)
+                            else:
+                                pyautogui.scroll(-60) # Scroll down
+                                cv2.putText(frame, "SCROLL DOWN", (10, 120), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0,255,255), 2)
+                            self.scroll_cooldown = self.scroll_cooldown_time
+                    self.prev_scroll_y = avg_y
+                else:
+                    self.prev_scroll_y = None
                 # Map to screen coordinates using index finger
                 screen_x = int(index_tip.x * self.screen_width * self.sensitivity)
                 screen_y = int(index_tip.y * self.screen_height * self.sensitivity)
@@ -122,28 +155,8 @@ class FingerMouseTracker(QObject):
                 screen_y = max(0, min(screen_y, self.screen_height - 1))
                 # Move mouse cursor
                 pyautogui.moveTo(screen_x, screen_y)
-                # --- Scroll Gesture: Two-finger vertical swipe (index & middle) ---
-                # Calculate distance between index and middle fingertips
-                index_middle_dist = np.sqrt((index_tip.x - middle_tip.x)**2 + (index_tip.y - middle_tip.y)**2 + (index_tip.z - middle_tip.z)**2)
-                # If both fingers are extended and apart (not touching)
-                if index_middle_dist > 0.07:
-                    # Calculate midpoint y (vertical position)
-                    scroll_y = (index_tip.y + middle_tip.y) / 2
-                    if self.prev_scroll_y is not None and self.scroll_cooldown <= 0:
-                        delta = self.prev_scroll_y - scroll_y
-                        if abs(delta) > 0.025:  # Threshold for movement
-                            if delta > 0:
-                                pyautogui.scroll(60)  # Scroll up
-                                cv2.putText(frame, "SCROLL UP", (10, 120), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0,255,255), 2)
-                            else:
-                                pyautogui.scroll(-60) # Scroll down
-                                cv2.putText(frame, "SCROLL DOWN", (10, 120), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0,255,255), 2)
-                            self.scroll_cooldown = self.scroll_cooldown_time
-                    self.prev_scroll_y = scroll_y
-                else:
-                    self.prev_scroll_y = None
-                # Click detection based on thumb-index finger touch
-                if self.click_cooldown <= 0:
+                # Click detection based on thumb-index finger touch (ignore if scrolling)
+                if not self.scrolling and self.click_cooldown <= 0:
                     if touch_distance < self.touch_threshold:  # Fingers are touching
                         pyautogui.click()
                         self.click_cooldown = self.click_cooldown_time
